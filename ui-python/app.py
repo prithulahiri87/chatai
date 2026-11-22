@@ -45,7 +45,7 @@ if prompt:
         with st.spinner("Thinking…"):
             response = httpx.post(
                 f"{API}/api/chat",
-                json={"message": prompt, "history": history},
+                json={"message": prompt, "history": history, "stream": False},
                 timeout=60.0,
             )
         data = response.json()
@@ -59,10 +59,32 @@ if prompt:
                 }
             )
         else:
+            labels = (
+                ("reply", ""),
+                ("story", "Story"),
+                ("analogy", "Analogy"),
+                ("diagram", "Diagram"),
+                ("demonstration", "Demonstration"),
+                ("hands_on", "Hands-on activity"),
+                ("detail_explanation", "Detail explanation"),
+                ("example", "Example"),
+                ("picture", "Picture"),
+                ("live_example", "Live example"),
+                ("conclusion", "Conclusion"),
+            )
+            parts = [
+                data[key] if not label else f"{label}\n{data[key]}"
+                for key, label in labels
+                if data.get(key)
+            ]
+            if data.get("questions"):
+                parts.append("Questions\n" + "\n".join(f"- {item}" for item in data["questions"]))
+            if not parts:
+                parts = [data.get("answer") or ""]
             st.session_state.messages.append(
                 {
                     "role": "assistant",
-                    "content": data.get("answer", ""),
+                    "content": "\n\n".join(part for part in parts if part),
                     "sources": data.get("sources") or [],
                 }
             )

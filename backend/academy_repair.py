@@ -87,6 +87,7 @@ def _subject_modules(conn) -> None:
         JOIN academy.boards AS board ON board.id = school_class.board_id
         JOIN academy.subjects AS subject ON subject.id = offering.subject_id
         WHERE subject.code IN ('science', 'math')
+          AND NOT (board.code = 'CBSE' AND school_class.grade = 10)
           AND NOT EXISTS (
             SELECT 1 FROM academy.modules AS module WHERE module.offering_id = offering.id
           )

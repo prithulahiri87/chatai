@@ -55,21 +55,19 @@
 
   <div class="module-grid">
     {% for item in modules %}
-    <article class="module-row tone-{{ item.number }} {% if item.status == 'Completed' %}is-done{% elif item.action %}is-open{% else %}is-locked{% endif %}">
+    <a class="module-row tone-{{ item.number }} {% if item.status == 'Completed' %}is-done{% elif item.action %}is-open{% else %}is-locked{% endif %}" href="{{ item.href }}">
       <span class="module-num">{{ item.number }}</span>
       <div>
         <h3>{{ item.title }}</h3>
         <p>{{ item.meta }}</p>
         <p class="module-status">{{ item.status }}</p>
       </div>
-      {% if item.action %}
-      <a class="solid-btn" href="{{ item.href }}">{{ item.action }}</a>
-      {% elif item.percent %}
+      {% if item.percent %}
       <span class="module-percent">{{ item.percent }}</span>
       {% else %}
-      <span class="module-percent">Not started</span>
+      <span class="module-percent">Open lessons</span>
       {% endif %}
-    </article>
+    </a>
     {% endfor %}
   </div>
 

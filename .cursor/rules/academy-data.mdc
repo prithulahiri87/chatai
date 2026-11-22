@@ -1,0 +1,21 @@
+---
+description: Academy Postgres rules. No secrets in source, curriculum stays in the academy schema.
+alwaysApply: true
+---
+
+# Academy data
+
+- Read Postgres settings from the environment. Never write a password, API key, or connection string into source.
+- Do not select or print `password_hash`, `.env`, or `OPENAI_API_KEY`.
+- Curriculum lives in the `academy` schema. Students stay in `public.students`.
+- A module belongs to one offering (board + class + subject). Each module has one assignment, one quiz, and one lab.
+- `lesson_files.storage_uri` must start with `lake://`. `labs.tool_key` is only `python`, `data`, `generative`, `office`, `computer`, or `java`.
+- Child rows cascade from the parent. Do not delete a board or class to change one grade.
+
+```sql
+-- ❌ BAD
+SELECT password_hash FROM public.students;
+
+-- ✅ GOOD
+SELECT id, first_name, last_name, student_number FROM public.students;
+```

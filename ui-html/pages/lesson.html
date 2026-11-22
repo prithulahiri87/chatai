@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ lesson.lesson.title }} · TechLearn Academy{% endblock %}
+{% block main %}
+<section class="fig-page lesson-page">
+  <a class="lesson-back" href="/modules/{{ lesson.module_id }}">Back to lessons</a>
+  <p class="lesson-kicker">{{ lesson.board }} Class {{ lesson.grade }} · {{ lesson.subject }} · {{ lesson.module_title }}</p>
+  <h1>{{ lesson.lesson.title }}</h1>
+  <p class="lesson-lead">{{ lesson.lesson.summary }}</p>
+
+  <article
+    class="lesson-reading"
+    id="lesson-content"
+    data-module-id="{{ lesson.module_id }}"
+    data-lesson-id="{{ lesson.lesson.id }}"
+    data-content-status="pending"
+  >
+    <section data-content="explanation">
+      <h2>Explanation</h2>
+      <p class="lesson-slot">This section will be written when the lesson is generated.</p>
+    </section>
+    <section data-content="example">
+      <h2>Example</h2>
+      <p class="lesson-slot">This section will be written when the lesson is generated.</p>
+    </section>
+    <section data-content="practice">
+      <h2>Practice</h2>
+      <p class="lesson-slot">This section will be written when the lesson is generated.</p>
+    </section>
+  </article>
+
+  {% if lesson.files %}
+  <h2 class="quiz-heading">Lesson files</h2>
+  <ul class="file-list">
+    {% for file in lesson.files %}
+    <li>{{ file.kind }} · {{ file.name }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if lesson.question %}
+  <h2 class="quiz-heading">Quiz question</h2>
+  <article class="lesson-card quiz-card">
+    <span class="lesson-mark" aria-hidden="true">{{ lesson.question.number }}</span>
+    <div>
+      <h2>{{ lesson.question.prompt }}</h2>
+      <ul>
+        {% for choice in lesson.question.choices %}
+        <li{% if choice.correct %} class="is-correct"{% endif %}>{{ choice.label }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </article>
+  {% endif %}
+
+  <nav class="lesson-nav">
+    {% if lesson.previous %}
+    <a href="{{ lesson.previous.href }}">Previous · {{ lesson.previous.title }}</a>
+    {% else %}
+    <span></span>
+    {% endif %}
+    {% if lesson.next %}
+    <a href="{{ lesson.next.href }}">Next · {{ lesson.next.title }}</a>
+    {% endif %}
+  </nav>
+</section>
+{% endblock %}

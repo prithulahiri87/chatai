@@ -78,10 +78,41 @@ def grades() -> list[int]:
     return [7, 8, 9, 10, 11, 12]
 
 
-def modules_for(offering_id: str, enrollment_id: str) -> list[dict]:
+def offerings_for_class(board: str, grade: int) -> list[dict]:
+    """Class offerings that already have modules stored."""
+    return rows(
+        """
+        SELECT o.id::text AS offering_id, b.code AS board, c.grade,
+               sub.code AS subject_code, sub.name AS subject
+        FROM academy.offerings o
+        JOIN academy.classes c ON c.id = o.class_id
+        JOIN academy.boards b ON b.id = c.board_id
+        JOIN academy.subjects sub ON sub.id = o.subject_id
+        WHERE b.code = ? AND c.grade = ?
+          AND EXISTS (SELECT 1 FROM academy.modules m WHERE m.offering_id = o.id)
+        ORDER BY sub.name
+        """,
+        (board, grade),
+    )
+
+
+def enrollment_id_for(student_id: str | None, offering_id: str) -> str | None:
+    if not student_id:
+        return None
+    found = one(
+        """
+        SELECT id::text AS id FROM academy.enrollments
+        WHERE student_id = ? AND offering_id = ? AND status = 'enrolled'
+        """,
+        (student_id, offering_id),
+    )
+    return found["id"] if found else None
+
+
+def modules_for(offering_id: str, enrollment_id: str | None) -> list[dict]:
     found = rows(
         """
-        SELECT m.sequence_no, m.title, m.summary,
+        SELECT m.id::text AS id, m.sequence_no, m.title, m.summary,
                COALESCE(p.status, 'locked') AS progress,
                l.title AS lesson_title,
                (SELECT COUNT(*) FROM academy.lesson_files f
@@ -119,19 +150,149 @@ def modules_for(offering_id: str, enrollment_id: str) -> list[dict]:
         number = f"{int(item['sequence_no']):02d}"
         cards.append(
             {
+                "id": item["id"],
                 "number": number,
                 "title": item["title"],
                 "meta": item["summary"] or item["lesson_title"] or "",
                 "status": status,
                 "action": action,
                 "percent": percent,
-                "href": "",
+                "href": f"/modules/{item['id']}/lessons",
                 "videos": item["videos"],
                 "ppts": item["ppts"],
                 "files": item["files"],
             }
         )
     return cards
+
+
+def module_detail(module_id: str, enrollment_id: str | None) -> dict | None:
+    """One module with its lessons and the quiz questions stored for those lessons."""
+    if not _UUID.match(module_id):
+        return None
+    module = one(
+        """
+        SELECT m.id::text AS id, m.title, m.sequence_no, m.summary, m.offering_id::text AS offering_id,
+               b.code AS board, c.grade, sub.name AS subject,
+               COALESCE(p.status, 'locked') AS progress,
+               q.title AS quiz_title, q.pass_mark
+        FROM academy.modules m
+        JOIN academy.offerings o ON o.id = m.offering_id
+        JOIN academy.classes c ON c.id = o.class_id
+        JOIN academy.boards b ON b.id = c.board_id
+        JOIN academy.subjects sub ON sub.id = o.subject_id
+        LEFT JOIN academy.module_progress p
+          ON p.module_id = m.id AND p.enrollment_id = ?
+        LEFT JOIN academy.quizzes q ON q.module_id = m.id
+        WHERE m.id = ?
+        """,
+        (enrollment_id, module_id),
+    )
+    if module is None:
+        return None
+    lesson_rows = rows(
+        """
+        SELECT id::text AS id, sequence_no, title, summary
+        FROM academy.lessons
+        WHERE module_id = ?
+        ORDER BY sequence_no
+        """,
+        (module_id,),
+    )
+    done = module["progress"] == "completed"
+    lessons = [
+        {
+            "id": item["id"],
+            "number": int(item["sequence_no"]),
+            "title": item["title"],
+            "summary": item["summary"],
+            "completed": done,
+            "status": "Completed" if done else "Not started",
+            "href": f"/modules/{module_id}/lessons/{item['id']}",
+        }
+        for item in lesson_rows
+    ]
+    questions = _quiz_questions(module_id, {item["number"]: item["title"] for item in lessons})
+    return {
+        "id": module["id"],
+        "title": module["title"],
+        "offering_id": module["offering_id"],
+        "board": module["board"],
+        "grade": module["grade"],
+        "subject": module["subject"],
+        "progress": module["progress"],
+        "lessons": lessons,
+        "lesson_count": len(lessons),
+        "quiz_title": module["quiz_title"] or "",
+        "pass_mark": module["pass_mark"],
+        "questions": questions,
+    }
+
+
+def _quiz_questions(module_id: str, lesson_titles: dict[int, str]) -> list[dict]:
+    found = rows(
+        """
+        SELECT question.sequence_no, question.prompt, question.question_type,
+               choice.label, choice.is_correct
+        FROM academy.quizzes quiz
+        JOIN academy.quiz_questions question ON question.quiz_id = quiz.id
+        JOIN academy.quiz_choices choice ON choice.question_id = question.id
+        WHERE quiz.module_id = ?
+        ORDER BY question.sequence_no, choice.is_correct DESC, choice.label
+        """,
+        (module_id,),
+    )
+    grouped: list[dict] = []
+    current: dict | None = None
+    for item in found:
+        sequence = int(item["sequence_no"])
+        if current is None or current["number"] != sequence:
+            current = {
+                "number": sequence,
+                "lesson": lesson_titles.get(sequence, ""),
+                "prompt": item["prompt"],
+                "type": item["question_type"],
+                "choices": [],
+            }
+            grouped.append(current)
+        current["choices"].append({"label": item["label"], "correct": bool(item["is_correct"])})
+    return grouped
+
+
+def lesson_content(module_id: str, lesson_id: str, enrollment_id: str | None) -> dict | None:
+    """One lesson and the quiz question stored for it. The reading body is filled later."""
+    if not _UUID.match(module_id) or not _UUID.match(lesson_id):
+        return None
+    detail = module_detail(module_id, enrollment_id)
+    if detail is None:
+        return None
+    lesson = next((item for item in detail["lessons"] if item["id"] == lesson_id), None)
+    if lesson is None:
+        return None
+    files = rows(
+        """
+        SELECT kind, file_name
+        FROM academy.lesson_files
+        WHERE lesson_id = ?
+        ORDER BY CASE kind WHEN 'video' THEN 1 WHEN 'ppt' THEN 2 ELSE 3 END
+        """,
+        (lesson_id,),
+    )
+    question = next((item for item in detail["questions"] if item["number"] == lesson["number"]), None)
+    index = next(i for i, item in enumerate(detail["lessons"]) if item["id"] == lesson_id)
+    return {
+        "module_id": detail["id"],
+        "module_title": detail["title"],
+        "offering_id": detail["offering_id"],
+        "board": detail["board"],
+        "grade": detail["grade"],
+        "subject": detail["subject"],
+        "lesson": lesson,
+        "files": [{"kind": item["kind"], "name": item["file_name"]} for item in files],
+        "question": question,
+        "previous": detail["lessons"][index - 1] if index else None,
+        "next": detail["lessons"][index + 1] if index + 1 < len(detail["lessons"]) else None,
+    }
 
 
 def labs_for(board: str, grade: int) -> list[dict]:

@@ -12,7 +12,7 @@
     <div class="identity-text">
       <div class="title-row">
         <p class="bot-name">SPL Education Chatbot</p>
-        <span class="model">GPT-4o</span>
+        <span class="model">{{ model_name }}</span>
       </div>
       <div class="status-row">
         <img class="icon" id="status-dot" src="/assets/ellipse.svg" alt="" width="8" height="8" />
@@ -42,7 +42,17 @@
     <div class="prompt-inner">
       <textarea class="start-input" id="start-message" rows="2" placeholder="I'm your SPL Education assistant, ask me anything."></textarea>
       <div class="prompt-toolbar">
-        <div class="tool-left"></div>
+        <div class="tool-left">
+          {% if offerings %}
+          <label class="class-pick">Class
+            <select id="offering" aria-label="Class">
+              {% for item in offerings %}
+              <option value="{{ item.offering_id }}">{{ item.board }} Class {{ item.grade }} · {{ item.subject }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          {% endif %}
+        </div>
         <div class="tool-right">
           <button class="round-tool send" type="submit" aria-label="Send message">
             <img class="icon" src="/assets/nc-arrow-up.svg" alt="" width="16" height="16" />
@@ -52,17 +62,17 @@
     </div>
   </form>
   <div class="suggest-row">
-    <button class="suggest-card" type="button" data-prompt="Chat with the agent for requests, bugs, questions, or feedback.">
-      <span class="card-title">Circuit Support &amp; Requests</span>
-      <p>Chat with the agent for requests, bugs, questions, or feedback.</p>
+    <button class="suggest-card" type="button" data-prompt="Explain one idea from my class materials, then give an example and a short quiz.">
+      <span class="card-title">Explain a class idea</span>
+      <p>Explain one idea from my class materials, then give an example and a short quiz.</p>
     </button>
-    <button class="suggest-card" type="button" data-prompt="Track token consumption, cost, and usage patterns.">
-      <span class="card-title">Usage Dashboard</span>
-      <p>Track token consumption, cost, and usage patterns.</p>
+    <button class="suggest-card" type="button" data-prompt="Give me a worked example from my class materials, then quiz me on it.">
+      <span class="card-title">Worked example</span>
+      <p>Give me a worked example from my class materials, then quiz me on it.</p>
     </button>
-    <button class="suggest-card" type="button" data-prompt="See what's coming next, from exciting new features to key enhancements.">
-      <span class="card-title">Roadmap</span>
-      <p>See what's coming next, from exciting new features to key enhancements.</p>
+    <button class="suggest-card" type="button" data-prompt="Ask me one quiz question from my class materials and show the answer.">
+      <span class="card-title">Practice quiz</span>
+      <p>Ask me one quiz question from my class materials and show the answer.</p>
     </button>
   </div>
 </section>
@@ -77,13 +87,17 @@
   const chatHeader = document.querySelector("#chat-header");
   const startInput = document.querySelector("#start-message");
   const history = [];
+  const askQueue = [];
   let busy = false;
+  let pumping = false;
 
   function setTyping(visible) {
     document.querySelector("#typing").hidden = !visible;
   }
 
   function showThread() {
+    const pick = document.querySelector(".class-pick");
+    if (pick) chatHeader.appendChild(pick);
     startScreen.hidden = true;
     chatHeader.hidden = false;
     thread.hidden = false;
@@ -104,6 +118,153 @@
     row.appendChild(stack);
     thread.appendChild(row);
     row.scrollIntoView({ block: "nearest" });
+    return box;
+  }
+
+  function section(title, text) {
+    const block = document.createElement("div");
+    block.className = "tutor-section";
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+    const body = document.createElement("p");
+    body.textContent = text;
+    block.append(heading, body);
+    return block;
+  }
+
+  function diagramSection(text) {
+    const block = document.createElement("div");
+    block.className = "tutor-section";
+    const heading = document.createElement("h3");
+    heading.textContent = "Diagram";
+    const flow = document.createElement("div");
+    flow.className = "tutor-flow";
+    const steps = text.split(/\s*(?:->|→|=>)\s*/).map((step) => step.trim()).filter(Boolean);
+    const nodes = steps.length > 1 ? steps : [text.trim()];
+    nodes.forEach((step, index) => {
+      if (index) {
+        const arrow = document.createElement("span");
+        arrow.className = "tutor-flow-arrow";
+        arrow.setAttribute("aria-hidden", "true");
+        arrow.textContent = "→";
+        flow.appendChild(arrow);
+      }
+      const node = document.createElement("span");
+      node.className = "tutor-flow-step";
+      node.textContent = step;
+      flow.appendChild(node);
+    });
+    block.append(heading, flow);
+    return block;
+  }
+
+  function questionChoices(questions) {
+    const block = document.createElement("div");
+    block.className = "tutor-section";
+    const heading = document.createElement("h3");
+    heading.textContent = "Questions";
+    const list = document.createElement("div");
+    list.className = "tutor-questions";
+    questions.slice(0, 5).forEach((text) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = text;
+      const span = document.createElement("span");
+      span.textContent = text;
+      input.addEventListener("change", () => {
+        if (!input.checked) return;
+        input.disabled = true;
+        enqueueAsk(text);
+      });
+      label.append(input, span);
+      list.appendChild(label);
+    });
+    block.append(heading, list);
+    return block;
+  }
+
+  function pictureSection(text) {
+    const block = diagramSection(text);
+    block.classList.add("tutor-picture");
+    const heading = block.querySelector("h3");
+    if (heading) heading.textContent = "Picture";
+    return block;
+  }
+
+  function fillTutor(box, data) {
+    box.replaceChildren();
+    if (data.followup) {
+      if (data.detail_explanation) box.appendChild(section("Detail explanation", data.detail_explanation));
+      if (data.example) box.appendChild(section("Example", data.example));
+      if (data.picture) box.appendChild(pictureSection(data.picture));
+      if (data.live_example) box.appendChild(section("Live example", data.live_example));
+      if (data.conclusion) box.appendChild(section("Conclusion", data.conclusion));
+      return;
+    }
+    if (data.reply) {
+      const spoken = document.createElement("p");
+      spoken.className = "tutor-reply";
+      spoken.textContent = data.reply;
+      box.appendChild(spoken);
+    }
+    if (data.story) box.appendChild(section("Story", data.story));
+    if (data.analogy) box.appendChild(section("Analogy", data.analogy));
+    if (data.diagram) box.appendChild(diagramSection(data.diagram));
+    if (data.demonstration) box.appendChild(section("Demonstration", data.demonstration));
+    if (data.hands_on) box.appendChild(section("Hands-on activity", data.hands_on));
+    if (data.questions && data.questions.length) box.appendChild(questionChoices(data.questions));
+    if (!box.childElementCount) {
+      const body = document.createElement("p");
+      body.textContent = data.answer || "";
+      box.appendChild(body);
+    }
+    if (data.sources && data.sources.length) {
+      const sources = document.createElement("p");
+      sources.className = "tutor-sources";
+      const names = [...new Set(data.sources.map((item) => item.source))];
+      sources.textContent = "Sources: " + names.join(", ");
+      box.appendChild(sources);
+    }
+  }
+
+  function offeringId() {
+    const pick = document.querySelector("#offering");
+    return pick ? pick.value : null;
+  }
+
+  function readEvents(buffer, onEvent) {
+    let rest = buffer;
+    let split = rest.indexOf("\n\n");
+    while (split >= 0) {
+      const raw = rest.slice(0, split);
+      rest = rest.slice(split + 2);
+      let event = "message";
+      const dataLines = [];
+      raw.split("\n").forEach((line) => {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      });
+      if (dataLines.length) onEvent(event, JSON.parse(dataLines.join("\n")));
+      split = rest.indexOf("\n\n");
+    }
+    return rest;
+  }
+
+  function enqueueAsk(message) {
+    if (!message) return;
+    askQueue.push(message);
+    pumpAsks();
+  }
+
+  async function pumpAsks() {
+    if (pumping) return;
+    pumping = true;
+    while (askQueue.length) {
+      const next = askQueue.shift();
+      await ask(next);
+    }
+    pumping = false;
   }
 
   async function ask(message) {
@@ -115,21 +276,40 @@
     input.value = "";
     setTyping(true);
     const prior = history.slice();
+    const box = bubble("", "assistant");
+    const live = box.querySelector("p");
+    live.className = "live-answer";
+    let buffer = "";
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, history: prior }),
+        headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+        body: JSON.stringify({ message, history: prior, offering_id: offeringId(), stream: true }),
       });
-      const data = await response.json();
-      const answer = response.ok ? data.answer : (typeof data.detail === "string" ? data.detail : "Request failed.");
-      bubble(answer, "assistant");
-      if (response.ok) {
-        history.push({ role: "user", content: message });
-        history.push({ role: "assistant", content: data.answer });
+      if (!response.ok || !response.body) {
+        const data = await response.json().catch(() => ({}));
+        live.textContent = typeof data.detail === "string" ? data.detail : "Request failed.";
+        return;
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let finished = false;
+      while (!finished) {
+        const step = await reader.read();
+        finished = step.done;
+        buffer = readEvents(buffer + decoder.decode(step.value || new Uint8Array(), { stream: !finished }), (event, data) => {
+          if (event === "delta") live.textContent += data.text || "";
+          if (event === "reset") live.textContent = "";
+          if (event === "error") live.textContent = data.detail || "Request failed.";
+          if (event === "done") {
+            fillTutor(box, data);
+            history.push({ role: "user", content: message });
+            history.push({ role: "assistant", content: data.answer || data.explanation || "" });
+          }
+        });
       }
     } catch (err) {
-      bubble("Could not reach the API.", "assistant");
+      live.textContent = "Could not reach the API.";
     } finally {
       busy = false;
       send.disabled = false;
@@ -140,7 +320,9 @@
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    ask(input.value.trim());
+    const message = input.value.trim();
+    input.value = "";
+    enqueueAsk(message);
   });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
@@ -152,11 +334,15 @@
     event.preventDefault();
     const message = startInput.value.trim();
     if (!message) return;
+    history.length = 0;
+    askQueue.length = 0;
     thread.replaceChildren();
     ask(message);
   });
   document.querySelectorAll(".suggest-card").forEach((card) => {
     card.addEventListener("click", () => {
+      history.length = 0;
+      askQueue.length = 0;
       thread.replaceChildren();
       ask(card.dataset.prompt);
     });

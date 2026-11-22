@@ -1,0 +1,14 @@
+---
+description: How Module, lesson, lab, and progress pages read the academy tables.
+globs: backend/pages/**/*.py,backend/academy_flow.py,ui-html/pages/**/*.html
+alwaysApply: false
+---
+
+# Academy pages
+
+- Pages are FastAPI routes and Jinja templates. Reuse `backend/academy_flow.py` instead of a new query in the template.
+- `/modules` lists CBSE Class 10 offerings that already have modules.
+- A module links to `/modules/{id}/lessons`, which renders `ui-html/pages/lessons.html`.
+- A lesson links to `/modules/{id}/lessons/{lesson_id}`. Title and summary come from `academy.lessons`. Explanation, Example, and Practice stay empty until an AI call fills them.
+- Restart uvicorn after Python or template changes. Jinja caches templates. CSS under `/static` is read from disk.
+- Verify a changed page with a request to `http://127.0.0.1:8000`, not only by reading the template.

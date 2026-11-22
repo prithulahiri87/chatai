@@ -348,55 +348,9 @@ def _seed_example(conn, offering_id: str) -> None:
         )
 
 
-# Two sample students in each class. Every student enrolls in AI & Computer Science.
-# Modules belong to that class and board only.
+# Sample students for classes other than CBSE Class 10.
+# CBSE Class 10 is loaded from the 417 and 165 syllabi in academy_cbse10.
 COHORTS = (
-    {
-        "board": "CBSE",
-        "grade": 10,
-        "students": (
-            ("STU-ACADEMY-CBSE-10-01", "Meera", "Iyer", 88),
-            ("STU-ACADEMY-CBSE-10-02", "Arun", "Bose", 76),
-        ),
-        "modules": (
-            {
-                "title": "Python for data",
-                "tool_key": "python",
-                "lessons": (
-                    {
-                        "title": "Lists and tables",
-                        "task": "Write three rows of a class survey table.",
-                        "question": "What does a list hold?",
-                        "choices": (("Several values in order", True), ("A single password", False)),
-                    },
-                    {
-                        "title": "Reading a table",
-                        "task": "Name the columns in a two-column table.",
-                        "question": "What is a row in a table?",
-                        "choices": (("One record made of fields", True), ("The title of a slide", False)),
-                    },
-                ),
-            },
-            {
-                "title": "AI project cycle",
-                "tool_key": "generative",
-                "lessons": (
-                    {
-                        "title": "Scope the problem",
-                        "task": "Write the goal of a school AI project in one sentence.",
-                        "question": "What is the first step of an AI project?",
-                        "choices": (("Define the problem", True), ("Hide the data", False)),
-                    },
-                    {
-                        "title": "Check the result",
-                        "task": "List one way to tell that a prediction is wrong.",
-                        "question": "Why test a model before using it?",
-                        "choices": (("To see whether its answers hold up", True), ("To skip the lesson", False)),
-                    },
-                ),
-            },
-        ),
-    },
     {
         "board": "ICSE",
         "grade": 9,
@@ -825,8 +779,10 @@ def init_academy(conn) -> None:
     _seed(conn)
     _seed_cohort_examples(conn)
     from backend.academy_repair import repair_academy
+    from backend.academy_cbse10 import seed_cbse_class10
 
     repair_academy(conn)
+    seed_cbse_class10(conn)
 
 
 def ensure_academy() -> None:

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ module.title }} · Lessons · TechLearn Academy{% endblock %}
+{% block main %}
+<section class="fig-page lesson-page">
+  <a class="lesson-back" href="/modules?offering={{ module.offering_id }}">Back to modules</a>
+  <h1>Your lessons</h1>
+  <p class="lesson-lead">{{ module.lesson_count }} lessons · Learn, then put it into practice</p>
+
+  <ol class="lesson-list">
+    {% for lesson in module.lessons %}
+    <li>
+      <a class="lesson-card{% if lesson.completed %} is-done{% endif %}" href="{{ lesson.href }}">
+        <span class="lesson-mark" aria-hidden="true">{% if lesson.completed %}✓{% else %}{{ lesson.number }}{% endif %}</span>
+        <div>
+          <h2>{{ lesson.title }}</h2>
+          <p>{{ lesson.summary }}</p>
+        </div>
+        <strong>{{ lesson.status }}</strong>
+      </a>
+    </li>
+    {% endfor %}
+  </ol>
+
+  <aside class="lesson-tip">
+    <strong>Small steps, lasting skills</strong>
+    <p>Complete every lesson to unlock this module’s Quiz and Lab.</p>
+  </aside>
+</section>
+{% endblock %}

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from typing import Optional, Union
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -22,7 +24,8 @@ from backend.pages.modules import router as modules_router
 from backend.pages.plugins import router as plugins_router
 from backend.pages.progress import router as progress_router
 from backend.pages.prompts import router as prompts_router
-from backend.rag import MissingApiKeyError, answer_question, latest_user_question
+from backend.academy_flow import portal_student
+from backend.rag import MissingApiKeyError, answer_question, iter_tutor_events, latest_user_question
 from backend.store import store
 
 HTML_DIR = Path(__file__).resolve().parent.parent / "ui-html"
@@ -53,8 +56,10 @@ class HistoryItem(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str
-    history: list[HistoryItem] = Field(default_factory=list)
+    message: str = Field(max_length=4000)
+    history: list[HistoryItem] = Field(default_factory=list, max_length=40)
+    offering_id: Optional[str] = None
+    stream: bool = False
 
 
 class CompletionMessage(BaseModel):
@@ -65,6 +70,8 @@ class CompletionMessage(BaseModel):
 class CompletionsRequest(BaseModel):
     model: Optional[str] = None
     messages: list[CompletionMessage]
+    stream: bool = False
+    offering_id: Optional[str] = None
 
 
 def _llm_http_error(exc: Exception) -> HTTPException:
@@ -130,34 +137,44 @@ async def ingest(request: Request):
     return {"source": source, "chunks": chunks}
 
 
+def _student_id(request: Request) -> str | None:
+    student = portal_student(request)
+    return student["id"] if student else None
+
+
+def _sse(event: dict) -> str:
+    return f"event: {event['event']}\ndata: {json.dumps(event['data'])}\n\n"
+
+
+async def _event_stream(question: str, history: list[dict], offering_id: str | None, student_id: str | None):
+    async for event in iter_tutor_events(question, history, offering_id, student_id):
+        yield _sse(event)
+
+
 @app.post("/api/chat")
-async def chat(body: ChatRequest):
+async def chat(body: ChatRequest, request: Request):
     question = body.message.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Message is empty.")
     history = [item.model_dump() for item in body.history]
+    student_id = _student_id(request)
+    if body.stream:
+        return StreamingResponse(
+            _event_stream(question, history, body.offering_id, student_id),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
     try:
-        return await answer_question(question, history)
+        return await answer_question(question, history, body.offering_id, student_id)
     except (MissingApiKeyError, RuntimeError) as exc:
         raise _llm_http_error(exc) from exc
 
 
-@app.post("/v1/chat/completions")
-async def chat_completions(body: CompletionsRequest):
-    messages = [item.model_dump() for item in body.messages]
-    question, history = latest_user_question(messages)
-    if not question:
-        raise HTTPException(status_code=400, detail="messages must include a user message.")
-    try:
-        result = await answer_question(question, history)
-    except (MissingApiKeyError, RuntimeError) as exc:
-        raise _llm_http_error(exc) from exc
-
-    settings = get_settings()
+def _completion_body(result: dict, model: str) -> dict:
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
-        "model": settings["model"],
+        "model": model,
         "choices": [
             {
                 "index": 0,
@@ -166,4 +183,80 @@ async def chat_completions(body: CompletionsRequest):
             }
         ],
         "sources": result["sources"],
+        "reply": result["reply"],
+        "story": result["story"],
+        "analogy": result["analogy"],
+        "diagram": result["diagram"],
+        "demonstration": result["demonstration"],
+        "hands_on": result["hands_on"],
+        "questions": result["questions"],
+        "detail_explanation": result.get("detail_explanation", ""),
+        "example": result.get("example", ""),
+        "picture": result.get("picture", ""),
+        "live_example": result.get("live_example", ""),
+        "conclusion": result.get("conclusion", ""),
+        "followup": bool(result.get("followup")),
+        "refusal": result["refusal"],
     }
+
+
+async def _openai_stream(question: str, history: list[dict], offering_id: str | None, student_id: str | None):
+    settings = get_settings()
+    completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    sent = False
+    async for event in iter_tutor_events(question, history, offering_id, student_id):
+        name = event["event"]
+        if name == "delta":
+            sent = True
+            chunk = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "model": settings["model"],
+                "choices": [{"index": 0, "delta": {"content": event["data"]["text"]}, "finish_reason": None}],
+            }
+            yield f"data: {json.dumps(chunk)}\n\n"
+        elif name == "done":
+            if not sent:
+                chunk = {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "model": settings["model"],
+                    "choices": [
+                        {"index": 0, "delta": {"content": event["data"]["answer"]}, "finish_reason": None}
+                    ],
+                }
+                yield f"data: {json.dumps(chunk)}\n\n"
+            final = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "model": settings["model"],
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "tutor": event["data"],
+            }
+            yield f"data: {json.dumps(final)}\n\n"
+        elif name == "error":
+            yield f"data: {json.dumps({'error': {'message': event['data'].get('detail', 'Request failed.')}})}\n\n"
+    yield "data: [DONE]\n\n"
+
+
+@app.post("/v1/chat/completions")
+async def chat_completions(body: CompletionsRequest, request: Request):
+    messages = [item.model_dump() for item in body.messages]
+    question, history = latest_user_question(messages)
+    if not question:
+        raise HTTPException(status_code=400, detail="messages must include a user message.")
+    if len(question) > 4000:
+        raise HTTPException(status_code=400, detail="Message is too long.")
+    student_id = _student_id(request)
+    if body.stream:
+        return StreamingResponse(
+            _openai_stream(question, history, body.offering_id, student_id),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+    try:
+        result = await answer_question(question, history, body.offering_id, student_id)
+    except (MissingApiKeyError, RuntimeError) as exc:
+        raise _llm_http_error(exc) from exc
+
+    return _completion_body(result, get_settings()["model"])
